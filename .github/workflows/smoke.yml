@@ -1,0 +1,305 @@
+name: Live smoke
+
+# Sends one test-mode email and reads it back by id on the minimum supported runtime, either built from this
+# repository (`source: repo`) or verified and installed from its package registry (`source: registry`).
+# Preparation (installs/downloads/builds) runs in secret-free prepare-repo / prepare-registry; the fresh smoke job
+# runs ONLY actions/checkout and actions/download-artifact, verifies strict SHA-256 digests and commit/tag bindings,
+# and passes ISENT_API_KEY / ISENT_SMOKE_FROM only to the Send and read back step.
+
+on:
+  schedule:
+    - cron: "41 5 * * *"
+  workflow_dispatch:
+    inputs:
+      source:
+        description: "repo: built from this commit. registry: published package at version (after launch)."
+        type: choice
+        default: repo
+        options: [repo, registry]
+      version:
+        description: "registry only: exact version to install (1.0.0). Empty: version from this commit."
+        type: string
+        default: ""
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Check for an API key
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+    steps:
+      - id: check
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+          REPO: ${{ github.repository }}
+          VISIBILITY: ${{ github.event.repository.visibility }}
+          HAS_KEY: ${{ secrets.ISENT_API_KEY != '' }}
+          HAS_FROM: ${{ secrets.ISENT_SMOKE_FROM != '' }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$REPO" != "isent-dev/isent-go" ] || [ "$REF" != "refs/heads/main" ]; then
+            echo "::error title=Live smoke refused::Live smoke runs only on isent-dev/isent-go refs/heads/main (got $REPO $REF)."
+            exit 1
+          fi
+          if [ "$EVENT" = "schedule" ] && [ -z "$VISIBILITY" ]; then
+            VISIBILITY=$(gh api "repos/$GITHUB_REPOSITORY" --jq .visibility || echo unknown)
+          fi
+          if [ "$EVENT" = "schedule" ] && [ "$VISIBILITY" != "public" ] && [ "$(date -u +%u)" != "1" ]; then
+            echo "::notice title=Live smoke skipped::While private, scheduled smoke runs on Mondays (UTC) only."
+            echo "run=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$HAS_KEY" != "true" ] || [ "$HAS_FROM" != "true" ]; then
+            if [ "$EVENT" = "schedule" ]; then
+              echo "::notice::ISENT_API_KEY or ISENT_SMOKE_FROM not configured; skipping scheduled smoke."
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::error::ISENT_API_KEY and ISENT_SMOKE_FROM secrets are required for manual smoke runs."
+            exit 1
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+  prepare-registry:
+    name: Verify registry artifact (Go 1.25)
+    needs: check
+    if: github.ref == 'refs/heads/main' && needs.check.outputs.run == 'true' && inputs.source == 'registry'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          fetch-depth: "0"
+          persist-credentials: false
+      - name: Resolve and verify release tag ancestry and manifest from trusted main
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$INPUT_VERSION
+          if [ -z "$version" ]; then
+            version=$(jq -r '.["."]' .release-please-manifest.json)
+          fi
+          node scripts/release/guard.mjs version semver "$version"
+          if [ "$version" = "0.0.0" ]; then
+            echo "::error::Package is at the 0.0.0 placeholder on this commit: pass the published version as the version input."
+            exit 1
+          fi
+          tag_ref="refs/tags/v$version"
+          tag_sha=$(git rev-parse --verify "$tag_ref^{commit}")
+          git show "$tag_sha:.release-please-manifest.json" > "$RUNNER_TEMP/tag-manifest.json"
+          node scripts/release/guard.mjs release-tag go "$tag_ref" "$tag_sha" --manifest "$RUNNER_TEMP/tag-manifest.json"
+          mkdir -p "$RUNNER_TEMP/smoke-bundle"
+          jq -n --arg v "$version" --arg ref "$tag_ref" --arg sha "$tag_sha"             '{source: "registry", version: $v, tagRef: $ref, tagSha: $sha}' > "$RUNNER_TEMP/smoke-bundle/meta.json"
+          printf 'VERSION=%s\nTAG_REF=%s\nTAG_SHA=%s\n' "$version" "$tag_ref" "$tag_sha" >> "$GITHUB_ENV"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.25"
+          cache-dependency-path: go.mod
+      - name: Verify Go module proxy archive in isolated job
+        run: |
+          node "$GITHUB_WORKSPACE/scripts/release/registry.mjs" go --version "$VERSION" --ref "$TAG_SHA" --require-published
+          mkdir -p "$RUNNER_TEMP/go-prep"
+          cp "$GITHUB_WORKSPACE/examples/smoke/main.go" "$RUNNER_TEMP/go-prep/"
+          (
+            cd "$RUNNER_TEMP/go-prep"
+            go mod init smoke
+            go get "isent.dev/go@v$VERSION"
+            test "$(go list -m all)" = "$(printf 'smoke\nisent.dev/go v%s' "$VERSION")"
+            CGO_ENABLED=0 go build -mod=readonly -o "$RUNNER_TEMP/smoke-bundle/go-smoke-bin" .
+          )
+          cp "$RUNNER_TEMP/go-prep/go.mod" "$RUNNER_TEMP/smoke-bundle/go.mod"
+          cp "$RUNNER_TEMP/go-prep/go.sum" "$RUNNER_TEMP/smoke-bundle/go.sum"
+          gomod_sha=$(sha256sum "$RUNNER_TEMP/smoke-bundle/go.mod" | awk '{print $1}')
+          gosum_sha=$(sha256sum "$RUNNER_TEMP/smoke-bundle/go.sum" | awk '{print $1}')
+          gobin_sha=$(sha256sum "$RUNNER_TEMP/smoke-bundle/go-smoke-bin" | awk '{print $1}')
+          jq --arg mod "$gomod_sha" --arg sum "$gosum_sha" --arg bin "$gobin_sha" \
+            '.goModSha256 = $mod | .goSumSha256 = $sum | .goBinSha256 = $bin' \
+            "$RUNNER_TEMP/smoke-bundle/meta.json" > "$RUNNER_TEMP/smoke-bundle/meta.tmp"
+          mv "$RUNNER_TEMP/smoke-bundle/meta.tmp" "$RUNNER_TEMP/smoke-bundle/meta.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-registry-bundle
+          path: ${{ runner.temp }}/smoke-bundle
+          retention-days: 1
+          if-no-files-found: error
+
+  prepare-repo:
+    name: Prepare locked repo runtime (Go 1.25)
+    needs: check
+    if: github.ref == 'refs/heads/main' && needs.check.outputs.run == 'true' && inputs.source != 'registry'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          fetch-depth: "1"
+          persist-credentials: false
+      - name: Initialize repo smoke bundle metadata
+        run: |
+          mkdir -p "$RUNNER_TEMP/smoke-bundle"
+          head_sha=$(git rev-parse --verify HEAD)
+          if [ -z "${GITHUB_SHA:-}" ] || [ "$head_sha" != "$GITHUB_SHA" ]; then
+            echo "::error::Checked-out refs/heads/main ($head_sha) does not match triggering commit (${GITHUB_SHA:-unset})."
+            exit 1
+          fi
+          jq -n --arg sha "$head_sha" '{source: "repo", headSha: $sha}' > "$RUNNER_TEMP/smoke-bundle/meta.json"
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: "1.25"
+          cache-dependency-path: go.mod
+      - name: Compile locked Go smoke binary in isolated job
+        run: |
+          CGO_ENABLED=0 go build -mod=readonly -o "$RUNNER_TEMP/smoke-bundle/go-smoke-bin" ./examples/smoke
+          bin_sha=$(sha256sum "$RUNNER_TEMP/smoke-bundle/go-smoke-bin" | awk '{print $1}')
+          jq --arg bin "$bin_sha" '.goBinSha256 = $bin' "$RUNNER_TEMP/smoke-bundle/meta.json" > "$RUNNER_TEMP/smoke-bundle/meta.tmp"
+          mv "$RUNNER_TEMP/smoke-bundle/meta.tmp" "$RUNNER_TEMP/smoke-bundle/meta.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-repo-bundle
+          path: ${{ runner.temp }}/smoke-bundle
+          retention-days: 1
+          if-no-files-found: error
+
+  smoke:
+    name: Smoke (Go 1.25, ${{ inputs.source || 'repo' }})
+    needs: [check, prepare-registry, prepare-repo]
+    if: >-
+      always() &&
+      !cancelled() &&
+      github.ref == 'refs/heads/main' &&
+      needs.check.result == 'success' &&
+      needs.check.outputs.run == 'true' &&
+      ((inputs.source == 'registry' && needs.prepare-registry.result == 'success') ||
+       (inputs.source != 'registry' && needs.prepare-repo.result == 'success'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    env:
+      SOURCE: ${{ inputs.source || 'repo' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: ${{ (inputs.source == 'registry' && '0') || '1' }}
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: smoke-${{ inputs.source || 'repo' }}-bundle
+          path: ${{ runner.temp }}/smoke-bundle
+      - name: Verify checked-out harness commit matches triggering GITHUB_SHA
+        run: |
+          head_sha=$(git rev-parse --verify HEAD)
+          if [ -z "${GITHUB_SHA:-}" ] || [ "$head_sha" != "$GITHUB_SHA" ]; then
+            echo "::error::Checked-out harness HEAD ($head_sha) does not match triggering commit (${GITHUB_SHA:-unset})."
+            exit 1
+          fi
+      - if: env.SOURCE == 'repo'
+        name: Verify repo smoke bundle metadata
+        run: |
+          meta_sha=$(jq -r .headSha "$RUNNER_TEMP/smoke-bundle/meta.json")
+          if [ "$meta_sha" != "$GITHUB_SHA" ]; then
+            echo "::error::Repo smoke bundle ($meta_sha) does not match triggering commit (${GITHUB_SHA:-unset})."
+            exit 1
+          fi
+      - if: env.SOURCE == 'registry'
+        name: Verify registry smoke bundle metadata and tag binding
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          version=$INPUT_VERSION
+          if [ -z "$version" ]; then
+            version=$(jq -r '.["."]' .release-please-manifest.json)
+          fi
+          node scripts/release/guard.mjs version semver "$version"
+          expected_tag_ref="refs/tags/v$version"
+          meta_version=$(jq -r .version "$RUNNER_TEMP/smoke-bundle/meta.json")
+          tag_ref=$(jq -r .tagRef "$RUNNER_TEMP/smoke-bundle/meta.json")
+          tag_sha=$(jq -r .tagSha "$RUNNER_TEMP/smoke-bundle/meta.json")
+          resolved_tag_sha=$(git rev-parse --verify "$expected_tag_ref^{commit}")
+          if [ "$meta_version" != "$version" ] || [ "$tag_ref" != "$expected_tag_ref" ] || [ "$resolved_tag_sha" != "$tag_sha" ]; then
+            echo "::error::Verified registry metadata (version=$meta_version ref=$tag_ref sha=$tag_sha) does not match $expected_tag_ref ($version -> $resolved_tag_sha)."
+            exit 1
+          fi
+          printf 'VERSION=%s\nTAG_REF=%s\nTAG_SHA=%s\n' "$version" "$expected_tag_ref" "$tag_sha" >> "$GITHUB_ENV"
+      - name: Verify pre-built Go static smoke binary
+        run: |
+          expected_bin_sha=$(jq -r .goBinSha256 "$RUNNER_TEMP/smoke-bundle/meta.json")
+          if [ "$SOURCE" = "registry" ]; then
+            printf '%s  %s\n%s  %s\n%s  %s\n' \
+              "$(jq -r .goModSha256 "$RUNNER_TEMP/smoke-bundle/meta.json")" "$RUNNER_TEMP/smoke-bundle/go.mod" \
+              "$(jq -r .goSumSha256 "$RUNNER_TEMP/smoke-bundle/meta.json")" "$RUNNER_TEMP/smoke-bundle/go.sum" \
+              "$expected_bin_sha" "$RUNNER_TEMP/smoke-bundle/go-smoke-bin" > "$RUNNER_TEMP/go-bundle.sha256"
+          else
+            printf '%s  %s\n' "$expected_bin_sha" "$RUNNER_TEMP/smoke-bundle/go-smoke-bin" > "$RUNNER_TEMP/go-bundle.sha256"
+          fi
+          sha256sum --check --strict "$RUNNER_TEMP/go-bundle.sha256"
+          cp "$RUNNER_TEMP/smoke-bundle/go-smoke-bin" "$RUNNER_TEMP/go-smoke-bin"
+          chmod +x "$RUNNER_TEMP/go-smoke-bin"
+      - name: Send and read back (Go 1.25)
+        env:
+          ISENT_API_KEY: ${{ secrets.ISENT_API_KEY }}
+          ISENT_SMOKE_FROM: ${{ secrets.ISENT_SMOKE_FROM }}
+          ISENT_SMOKE_TO: ${{ secrets.ISENT_SMOKE_TO }}
+        run: |
+          "$RUNNER_TEMP/go-smoke-bin"
+          echo "SMOKE_SENT=true" >> "$GITHUB_ENV"
+      - name: Check the program ran
+        run: |
+          if [ "${SMOKE_SENT:-}" != "true" ]; then
+            echo "::error title=Live smoke::No smoke program ran."
+            exit 1
+          fi
+
+  result:
+    name: Smoke result
+    needs: [check, prepare-registry, prepare-repo, smoke]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - env:
+          CHECK: ${{ needs.check.result }}
+          PREPARE_REGISTRY: ${{ needs.prepare-registry.result }}
+          PREPARE_REPO: ${{ needs.prepare-repo.result }}
+          SOURCE: ${{ inputs.source || 'repo' }}
+          RUN: ${{ needs.check.outputs.run }}
+          SMOKE: ${{ needs.smoke.result }}
+        run: |
+          if [ "$CHECK" != "success" ]; then echo "::error title=Live smoke::The check job did not pass ($CHECK)."; exit 1; fi
+          if [ "$RUN" != "true" ]; then echo "Not due: no smoke job was started."; exit 0; fi
+          if [ "$SOURCE" = "registry" ] && [ "$PREPARE_REGISTRY" != "success" ]; then
+            echo "::error title=Live smoke::prepare-registry did not pass ($PREPARE_REGISTRY)."
+            exit 1
+          fi
+          if [ "$SOURCE" != "registry" ] && [ "$PREPARE_REPO" != "success" ]; then
+            echo "::error title=Live smoke::prepare-repo did not pass ($PREPARE_REPO)."
+            exit 1
+          fi
+          if [ "$SMOKE" != "success" ]; then echo "::error title=Live smoke::smoke did not pass ($SMOKE)."; exit 1; fi

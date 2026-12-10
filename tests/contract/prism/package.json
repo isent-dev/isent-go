@@ -1,0 +1,8 @@
+{
+  "name": "isent-contract-prism",
+  "private": true,
+  "packageManager": "bun@1.4.4",
+  "devDependencies": {
+    "@stoplight/prism-cli": "5.16.0"
+  }
+}

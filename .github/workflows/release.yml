@@ -1,0 +1,122 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Re-run build & publish for the checked-out vX.Y.Z tag (must be on main).
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: release-go
+  cancel-in-progress: false
+
+jobs:
+  check-ref:
+    name: Check release ref
+    if: ${{ github.repository == 'isent-dev/isent-go' && (github.event.repository.visibility == 'public' || github.event_name == 'workflow_dispatch') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      mode: ${{ steps.check.outputs.mode }}
+      version: ${{ steps.check.outputs.version }}
+      release_sha: ${{ steps.check.outputs.release_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/heads/main
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Authorize exact ref and target commit
+        id: check
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_PUBLISH: ${{ inputs.publish }}
+          REF: ${{ github.ref }}
+          SHA: ${{ github.sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$EVENT_NAME" = "push" ] || [ "$INPUT_PUBLISH" != "true" ]; then
+            if [ "$REF" != "refs/heads/main" ]; then
+              echo "::error title=Release refused::Release PR automation must run on exact refs/heads/main (got $REF)."
+              exit 1
+            fi
+            printf 'mode=release-please\n' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch --no-tags origin "$SHA"
+          git show "$SHA:.release-please-manifest.json" > "$RUNNER_TEMP/tag-manifest.json"
+          node scripts/release/guard.mjs release-tag go "$REF" "$SHA" --manifest "$RUNNER_TEMP/tag-manifest.json"
+          version="${REF#refs/tags/v}"
+          node scripts/release/guard.mjs version semver "$version"
+          printf 'mode=publish\nversion=%s\nrelease_sha=%s\n' "$version" "$SHA" >> "$GITHUB_OUTPUT"
+
+  release-please:
+    name: Release Please
+    needs: check-ref
+    if: needs.check-ref.outputs.mode == 'release-please' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+    outputs:
+      release_created: ${{ steps.rp.outputs.release_created }}
+      version: ${{ steps.rp.outputs.version }}
+      tag_name: ${{ steps.rp.outputs.tag_name }}
+      sha: ${{ steps.rp.outputs.sha }}
+    steps:
+      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5.0.0
+        id: rp
+        with:
+          target-branch: main
+          token: ${{ secrets.RELEASE_PR_TOKEN || github.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
+
+  publish:
+    name: Go -> proxy.golang.org
+    needs: [check-ref, release-please]
+    if: ${{ always() && !cancelled() && github.event.repository.visibility == 'public' && ((needs.release-please.result == 'success' && needs.release-please.outputs.release_created == 'true') || (needs.check-ref.result == 'success' && needs.check-ref.outputs.mode == 'publish')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.release-please.outputs.sha || needs.check-ref.outputs.release_sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+      - name: Warm and verify proxy.golang.org against the release tree
+        env:
+          VERSION: ${{ needs.release-please.outputs.version || needs.check-ref.outputs.version }}
+          GOPROXY: https://proxy.golang.org
+          GOFLAGS: -mod=mod
+        run: |
+          node scripts/release/guard.mjs version semver "$VERSION"
+          warmed=false
+          for attempt in 1 2 3 4 5; do
+            if (cd "$RUNNER_TEMP" && go list -m "isent.dev/go@v$VERSION"); then
+              warmed=true
+              break
+            fi
+            sleep $((attempt * 15))
+          done
+          if [ "$warmed" != true ]; then
+            echo "::error::proxy.golang.org did not serve isent.dev/go@v$VERSION"
+            exit 1
+          fi
+          node scripts/release/registry.mjs go --version "$VERSION" --dir . --require-published

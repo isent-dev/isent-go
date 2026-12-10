@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    name: Go ${{ matrix.go }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON((github.event.repository.visibility == 'public' || github.event_name == 'workflow_dispatch') && '[{"go":"1.25","staticcheck":"2026.1"},{"go":"stable","staticcheck":"2026.2.2"}]' || '[{"go":"1.25","staticcheck":"2026.1"}]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ matrix.go }}
+          cache-dependency-path: go.mod
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "::error::Run gofmt -w on: $unformatted"
+            exit 1
+          fi
+      - name: go mod tidy
+        run: go mod tidy -diff
+      - name: go vet
+        run: go vet ./...
+      - name: staticcheck
+        run: go run honnef.co/go/tools/cmd/staticcheck@${{ matrix.staticcheck }} ./...
+      - name: golangci-lint
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
+        with:
+          version: v2.15.0
+      - name: Tests (race detector, coverage)
+        run: go test -race -cover -count=1 ./...
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: tests/contract/prism/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Contract tests against a Prism mock
+        run: |
+          (cd tests/contract/prism && bun install --frozen-lockfile --ignore-scripts)
+          tests/contract/prism/node_modules/.bin/prism mock -h 127.0.0.1 -p 4010 openapi/isent.openapi.json > prism.log 2>&1 &
+          for _ in $(seq 1 90); do grep -q "Prism is listening" prism.log && break; sleep 1; done
+          grep -q "Prism is listening" prism.log || { cat prism.log; exit 1; }
+          ISENT_CONTRACT_URL=http://127.0.0.1:4010 go test -run '^TestContract$' -count=1 -v . | tee contract.log
+          if grep -q -- "--- SKIP" contract.log; then echo "::error::The contract scenarios were skipped"; exit 1; fi
+          echo "$(grep -c -- '^    --- PASS' contract.log) contract scenarios passed"
+
+  release-guards:
+    name: Verify release guard scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: Verify guard.mjs and registry.mjs load cleanly
+        run: |
+          node scripts/release/guard.mjs version semver 1.0.0
+          node --input-type=module -e '
+            import * as reg from "./scripts/release/registry.mjs";
+            if (typeof reg.checkNpm !== "function" || typeof reg.checkGo !== "function") process.exit(1);
+          '

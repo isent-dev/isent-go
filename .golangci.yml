@@ -1,0 +1,41 @@
+version: "2"
+
+linters:
+  default: standard
+  enable:
+    - bodyclose
+    - errorlint
+    - gocritic
+    - godot
+    - misspell
+    - nolintlint
+    - revive
+    - unconvert
+    - usestdlibvars
+  settings:
+    godot:
+      exclude:
+        # The route line under a method's description.
+        - "^ (GET|POST|PATCH|DELETE) /"
+    revive:
+      rules:
+        - name: exported
+        - name: package-comments
+        - name: var-naming
+        - name: receiver-naming
+        - name: indent-error-flow
+        - name: errorf
+        - name: unused-parameter
+          disabled: true
+
+  exclusions:
+    rules:
+      # Literal statuses read best in tests.
+      - path: _test\.go
+        linters:
+          - usestdlibvars
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
