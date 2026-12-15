@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0](https://github.com/isent-dev/isent-go/compare/v1.1.0...v1.2.0) (2026-12-15)
+
+
+### Features
+
+* support inline email attachments ([#6](https://github.com/isent-dev/isent-go/issues/6)) ([8807c22](https://github.com/isent-dev/isent-go/commit/8807c222b4f22851747f8d271f20e9344f223db5))
+
 ## [1.1.0](https://github.com/isent-dev/isent-go/compare/v1.0.1...v1.1.0) (2026-12-15)
 
 
