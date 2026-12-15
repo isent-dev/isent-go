@@ -492,7 +492,8 @@ func runScenario(t *testing.T, base string, sc scenario, ops map[string]specOper
 	}
 
 	var apiErr *isent.Error
-	if want.Error != nil {
+	switch {
+	case want.Error != nil:
 		if !errors.As(err, &apiErr) {
 			t.Fatalf("want an *isent.Error, got %v", err)
 		}
@@ -506,13 +507,13 @@ func runScenario(t *testing.T, base string, sc scenario, ops map[string]specOper
 		if want.Error.StatusCode != nil && apiErr.StatusCode != *want.Error.StatusCode {
 			t.Errorf("status code %d, want %d", apiErr.StatusCode, *want.Error.StatusCode)
 		}
-	} else if err != nil {
+	case err != nil:
 		t.Fatalf("unexpected error: %v", err)
-	} else if sc.Operation == "receivedEmails.attachments.download" {
+	case sc.Operation == "receivedEmails.attachments.download":
 		if _, ok := result.([]byte); !ok || len(want.DataKeys) != 0 {
 			t.Fatalf("expected raw attachment bytes without object keys, got %T and %v", result, want.DataKeys)
 		}
-	} else {
+	default:
 		keys := map[string]json.RawMessage{}
 		encoded, _ := json.Marshal(result)
 		if err := json.Unmarshal(encoded, &keys); err != nil {
