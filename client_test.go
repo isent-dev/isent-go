@@ -19,6 +19,18 @@ import (
 
 var ctx = context.Background()
 
+func TestPartialEventAcceptance(t *testing.T) {
+	var event isent.EventAccepted
+	data := `{"object":"event","event":"order.paid","contact_id":"con_1","limit_reached":true,
+		"runs":[{"object":"automation_run","id":"run_1","automation_id":"au_1","status":"running"}]}`
+	if err := json.Unmarshal([]byte(data), &event); err != nil {
+		t.Fatal(err)
+	}
+	if event.LimitReached == nil || !*event.LimitReached || len(event.Runs) != 1 || event.Runs[0].ID != "run_1" {
+		t.Fatalf("unexpected partial event: %+v", event)
+	}
+}
+
 func TestMissingAPIKey(t *testing.T) {
 	t.Setenv("ISENT_API_KEY", "")
 	s := newStub(t)
