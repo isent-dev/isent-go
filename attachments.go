@@ -28,6 +28,9 @@ type Attachment struct {
 	// ContentType is the MIME type, e.g. application/pdf. Optional: empty leaves it out, and a URL attachment then
 	// takes the type the server answers with.
 	ContentType string `json:"content_type,omitempty"`
+	// ContentID makes the attachment inline. Supply a unique ID of 1 to 78 characters without angle brackets
+	// or the cid: prefix, e.g. "logo" for <img src="cid:logo">. Empty leaves it out.
+	ContentID string `json:"content_id,omitempty"`
 
 	// source is read when sending (file, reader or URL); nil when Content is set.
 	source          attachmentSource

@@ -62,6 +62,8 @@ type EmailAttachment struct {
 	ContentType string `json:"contentType"`
 	// Size is in bytes.
 	Size int64 `json:"size"`
+	// ContentID is the inline Content-ID when supplied on send, otherwise empty.
+	ContentID string `json:"content_id,omitempty"`
 }
 
 // UnmarshalJSON accepts the size as a number or a numeric string.

@@ -279,18 +279,29 @@ _, err := client.Emails.Send(ctx, isent.SendEmailParams{
 	To:      []string{"amira@example.com"},
 	Subject: isent.String("Your invoice"),
 	Text:    isent.String("Attached."),
+	HTML:    isent.String(`<img src="cid:logo" alt="Acme"><p>Attached.</p>`),
 	Attachments: []isent.Attachment{
 		isent.AttachmentFromFile("invoices/2026-12.pdf"),         // read from disk when sending
 		isent.AttachmentFromURL("https://acme.com/terms.pdf"),    // downloaded when sending
 		isent.AttachmentFromReader("report.csv", csvReader),      // any io.Reader
 		isent.AttachmentFromBytes("note.txt", []byte("Thanks!")), // bytes
-		{Filename: "logo.png", Content: logoBase64, ContentType: "image/png"}, // base64 yourself
+		{Filename: "logo.png", Content: logoBase64, ContentType: "image/png", ContentID: "logo"},
 	},
 })
 if err != nil {
 	log.Fatal(err)
 }
 ```
+
+**Upgrading** — The response type `EmailAttachment` now includes `ContentID`. If your tests or application
+construct this type positionally, switch to named fields such as
+`isent.EmailAttachment{Filename: "report.pdf", ContentType: "application/pdf", Size: 512}`.
+Existing keyed literals and attachment helpers continue to work.
+
+To display an attachment inline, set its `ContentID` to a unique ID within the email (1–78 characters,
+optionally ending in `@domain`). Use the bare ID without angle brackets or a `cid:` prefix. Include `cid:` in
+the HTML reference. You can also assign `ContentID` after calling any attachment helper. Leave it empty for
+a regular attachment.
 
 Files, readers and URLs are read when the email is sent, within the call's context and timeout. A URL attachment
 takes its filename from the URL and its MIME type from the response, unless you set `Filename` or `ContentType`.

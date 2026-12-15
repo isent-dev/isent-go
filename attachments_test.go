@@ -110,6 +110,43 @@ func TestAttachmentSources(t *testing.T) {
 	}
 }
 
+func TestAttachmentContentID(t *testing.T) {
+	s := newStub(t, reply{Body: `{"id":"em_1"}`}, reply{Body: `{"id":"em_1","attachments":[
+		{"filename":"logo.png","contentType":"image/png","content_id":"logo@example.org","size":"3"},
+		{"filename":"note.txt","contentType":"text/plain","size":1}
+	]}`})
+	client := s.client()
+	logo := isent.AttachmentFromReader("logo.png", strings.NewReader("png"))
+	logo.ContentType = "image/png"
+	logo.ContentID = "logo@example.org"
+	sent, err := client.Emails.Send(ctx, isent.SendEmailParams{
+		From: "sender@example.org", To: []string{"to@example.org"}, Subject: isent.String("Logo"),
+		HTML:        isent.String(`<img src="cid:logo@example.org">`),
+		Attachments: []isent.Attachment{logo, isent.AttachmentFromBytes("note.txt", []byte("x"))},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []map[string]string{
+		{"filename": "logo.png", "content_type": "image/png", "content_id": "logo@example.org", "content": "cG5n"},
+		{"filename": "note.txt", "content": "eA=="},
+	}
+	if got := sentAttachments(t, s); !reflect.DeepEqual(got, want) {
+		t.Fatalf("sent %v, want %v", got, want)
+	}
+	msg, err := client.Emails.Get(ctx, sent.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata := []isent.EmailAttachment{
+		{Filename: "logo.png", ContentType: "image/png", ContentID: logo.ContentID, Size: 3},
+		{Filename: "note.txt", ContentType: "text/plain", Size: 1},
+	}
+	if !reflect.DeepEqual(msg.Attachments, metadata) {
+		t.Errorf("received %v, want %v", msg.Attachments, metadata)
+	}
+}
+
 type blockingReader struct{ release chan struct{} }
 
 func (b blockingReader) Read([]byte) (int, error) {
