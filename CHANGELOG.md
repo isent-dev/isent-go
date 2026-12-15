@@ -5,7 +5,7 @@
 
 ### Features
 
-* support received email and sandbox simulations ([#4](https://github.com/isent-dev/isent-go/issues/4)) ([dc3619c](https://github.com/isent-dev/isent-go/commit/dc3619cfa0a48a7f79a67c50bf21936f7169d126))
+* List or retrieve received mail and download attachments with a live full-access key. Simulate delivery, bounce, complaint or inbound events with a test-mode key without a domain restriction. No message is stored or delivered by the simulator. ([#4](https://github.com/isent-dev/isent-go/issues/4)) ([dc3619c](https://github.com/isent-dev/isent-go/commit/dc3619cfa0a48a7f79a67c50bf21936f7169d126))
 
 ## [1.0.1](https://github.com/isent-dev/isent-go/compare/v1.0.0...v1.0.1) (2026-12-15)
 
