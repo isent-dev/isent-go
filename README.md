@@ -293,6 +293,11 @@ if err != nil {
 }
 ```
 
+**Upgrading** — The response type `EmailAttachment` now includes `ContentID`. If your tests or application
+construct this type positionally, switch to named fields such as
+`isent.EmailAttachment{Filename: "report.pdf", ContentType: "application/pdf", Size: 512}`.
+Existing keyed literals and attachment helpers continue to work.
+
 To display an attachment inline, set its `ContentID` to a unique ID within the email (1–78 characters,
 optionally ending in `@domain`). Use the bare ID without angle brackets or a `cid:` prefix. Include `cid:` in
 the HTML reference. You can also assign `ContentID` after calling any attachment helper. Leave it empty for
