@@ -37,6 +37,8 @@ type EventAccepted struct {
 	ContactID string `json:"contact_id"`
 	// Runs are the automation runs the event started.
 	Runs []AutomationRun `json:"runs"`
+	// LimitReached is true when the monthly allowance blocked additional matching runs.
+	LimitReached *bool `json:"limit_reached,omitempty"`
 }
 
 // SendEventParams is an event about a contact, which starts the automations listening for it. Give ContactID or
@@ -56,6 +58,8 @@ type SendEventParams struct {
 type EventsService struct{ client *Client }
 
 // Send sends an event. It is idempotent, like Emails.Send: the SDK sends an Idempotency-Key.
+// A partial 202 sets LimitReached. If the allowance blocks all matching runs, the API returns
+// 429 monthly_quota_exceeded.
 //
 // POST /events
 func (s *EventsService) Send(ctx context.Context, params SendEventParams, opts ...RequestOption) (*EventAccepted, error) {
