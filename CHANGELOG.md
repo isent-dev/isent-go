@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.0](https://github.com/isent-dev/isent-go/compare/v1.0.1...v1.1.0) (2026-12-15)
+
+
+### Features
+
+* support received email and sandbox simulations ([#4](https://github.com/isent-dev/isent-go/issues/4)) ([dc3619c](https://github.com/isent-dev/isent-go/commit/dc3619cfa0a48a7f79a67c50bf21936f7169d126))
+
 ## [1.0.1](https://github.com/isent-dev/isent-go/compare/v1.0.0...v1.0.1) (2026-12-15)
 
 
