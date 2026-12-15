@@ -677,3 +677,22 @@ func callWithZeroArgs(t *testing.T, name string, m reflect.Value) (err error) {
 	t.Errorf("%s: a method that returns neither an error nor an iterator: %s", name, mt)
 	return nil
 }
+
+func TestSimulateEmail(t *testing.T) {
+	s := newStub(t, reply{Body: `{
+		"id":"em_test_1","preview":{"subject":"Hello","text":"Hi Amira","html":null},
+		"event":{"type":"email.delivered","created_at":"2026-01-01T00:00:00Z","data":{"email_id":"em_test_1"}}
+	}`})
+	result, err := s.client().Emails.Simulate(ctx, isent.SimulateEmailParams{
+		From: "sender@example.org", To: []string{"to@example.org"}, Subject: "Hello",
+		Text: isent.String("Hi Amira"), Event: isent.EventEmailDelivered,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.ID != "em_test_1" || result.Preview.Text == nil || *result.Preview.Text != "Hi Amira" ||
+		result.Preview.HTML != nil || result.Event.Type != isent.EventEmailDelivered ||
+		result.Event.CreatedAt.IsZero() || result.Event.Data["email_id"] != result.ID {
+		t.Fatalf("unexpected simulation: %+v", result)
+	}
+}

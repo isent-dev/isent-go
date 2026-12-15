@@ -84,6 +84,7 @@ var schemaTypes = map[string]reflect.Type{
 	"ApiKey":                    reflect.TypeFor[isent.APIKey](),
 	"ApiKeyCreated":             reflect.TypeFor[isent.APIKeyCreated](),
 	"ApiKeyList":                reflect.TypeFor[isent.List[isent.APIKey]](),
+	"AttachmentDownload":        reflect.TypeFor[[]byte](),
 	"AutomationRun":             reflect.TypeFor[isent.AutomationRun](),
 	"Broadcast":                 reflect.TypeFor[isent.Broadcast](),
 	"BroadcastList":             reflect.TypeFor[isent.List[isent.Broadcast]](),
@@ -103,6 +104,11 @@ var schemaTypes = map[string]reflect.Type{
 	"EmailList":                 reflect.TypeFor[isent.List[isent.Email]](),
 	"EmailTag":                  reflect.TypeFor[isent.EmailTag](),
 	"EventAccepted":             reflect.TypeFor[isent.EventAccepted](),
+	"ReceivedEmail":             reflect.TypeFor[isent.ReceivedEmail](),
+	"ReceivedEmailAttachment":   reflect.TypeFor[isent.ReceivedEmailAttachment](),
+	"ReceivedEmailDetail":       reflect.TypeFor[isent.ReceivedEmailDetail](),
+	"ReceivedEmailList":         reflect.TypeFor[isent.List[isent.ReceivedEmail]](),
+	"SandboxEmail":              reflect.TypeFor[isent.SandboxEmail](),
 	"Segment":                   reflect.TypeFor[isent.Segment](),
 	"SegmentContactRemoved":     reflect.TypeFor[isent.SegmentContactRemoved](),
 	"SegmentContactsAdded":      reflect.TypeFor[isent.SegmentContactsAdded](),
@@ -153,6 +159,7 @@ var requestTypes = map[string]reflect.Type{
 	"domains.create":         reflect.TypeFor[isent.CreateDomainParams](),
 	"domains.update":         reflect.TypeFor[isent.UpdateDomainParams](),
 	"emails.send":            reflect.TypeFor[isent.SendEmailParams](),
+	"emails.simulate":        reflect.TypeFor[isent.SimulateEmailParams](),
 	"emails.batch":           reflect.TypeFor[[]isent.BatchEmailParams](),
 	"emails.update":          reflect.TypeFor[isent.UpdateEmailParams](),
 	"events.send":            reflect.TypeFor[isent.SendEventParams](),
@@ -172,6 +179,7 @@ var requestTypes = map[string]reflect.Type{
 // queryTypes maps every operation with query parameters to its Go params type.
 var queryTypes = map[string]reflect.Type{
 	"emails.list":              reflect.TypeFor[isent.ListEmailsParams](),
+	"receivedEmails.list":      reflect.TypeFor[isent.ListReceivedEmailsParams](),
 	"contacts.list":            reflect.TypeFor[isent.ListContactsParams](),
 	"broadcasts.list":          reflect.TypeFor[isent.ListBroadcastsParams](),
 	"suppressions.list":        reflect.TypeFor[isent.ListSuppressionsParams](),
@@ -233,6 +241,9 @@ var plainEnums = map[string][]string{
 	"isent.DNSRecord.record":     {"ownership", "dkim", "spf", "dmarc", "receiving", "tracking"},
 	"isent.DNSRecord.type":       {"TXT", "MX", "CNAME"},
 	"isent.DeletedObject.object": {"domain", "api_key", "contact", "segment", "topic", "broadcast", "template", "webhook"},
+
+	// The schema's enum includes null, decoded into []string as an empty string.
+	"isent.ReceivedEmailAttachment.disposition": {"attachment", "inline", ""},
 }
 
 // reporter is the part of *testing.T the checks use, so that a test can check the checks.

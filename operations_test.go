@@ -97,6 +97,40 @@ var operationCases = []operationCase{
 		method: "POST", path: "/emails/em_1/cancel",
 	},
 
+	{
+		op: "emails.simulate",
+		run: func(ctx context.Context, c *isent.Client) error {
+			return ignore(c.Emails.Simulate(ctx, isent.SimulateEmailParams{
+				From: "sender@example.org", To: []string{"to@example.org"}, Subject: "Hello", Text: isent.String("Hi"),
+				Event: isent.EventEmailReceived, Variables: map[string]string{"First_Name": "Amira"},
+			}))
+		},
+		method: "POST", path: "/sandbox/emails",
+		body: `{"from":"sender@example.org","to":["to@example.org"],"subject":"Hello","text":"Hi","event":"email.received","variables":{"First_Name":"Amira"}}`,
+	},
+	// Received emails
+	{
+		op: "receivedEmails.list",
+		run: func(ctx context.Context, c *isent.Client) error {
+			return ignore(c.ReceivedEmails.List(ctx, isent.ListReceivedEmailsParams{
+				Limit: 10, After: "em_9", Recipient: "support+reply@example.org", Query: "hello & goodbye", DomainID: "dom_1",
+			}))
+		},
+		method: "GET", path: "/received-emails",
+		query: url.Values{"limit": {"10"}, "after": {"em_9"}, "recipient": {"support+reply@example.org"}, "query": {"hello & goodbye"}, "domain_id": {"dom_1"}},
+	},
+	{
+		op:     "receivedEmails.get",
+		run:    func(ctx context.Context, c *isent.Client) error { return ignore(c.ReceivedEmails.Get(ctx, "em/1")) },
+		method: "GET", path: "/received-emails/em%2F1",
+	},
+	{
+		op: "receivedEmails.attachments.download",
+		run: func(ctx context.Context, c *isent.Client) error {
+			return ignore(c.ReceivedEmails.Attachments.Download(ctx, "em/1", "att/1?x"))
+		},
+		method: "GET", path: "/received-emails/em%2F1/attachments/att%2F1%3Fx",
+	},
 	// Domains
 	{
 		op:     "domains.list",

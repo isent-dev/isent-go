@@ -109,7 +109,7 @@ func decodeInput[P any](input json.RawMessage) (P, error) {
 		input = json.RawMessage("{}")
 	}
 	switch any(p).(type) {
-	case isent.SendEmailParams, []isent.BatchEmailParams:
+	case isent.SendEmailParams, []isent.BatchEmailParams, isent.SimulateEmailParams:
 		input = wrapRecipients(input)
 	}
 	err := json.Unmarshal(input, &p)
@@ -169,7 +169,7 @@ func withID[R any](f func(context.Context, string, ...isent.RequestOption) (*R, 
 	}
 }
 
-func withIDs[R any](f func(context.Context, string, string, ...isent.RequestOption) (*R, error)) call {
+func withIDs[R any](f func(context.Context, string, string, ...isent.RequestOption) (R, error)) call {
 	return func(ctx context.Context, path []string, _ json.RawMessage, opts []isent.RequestOption) (any, error) {
 		return f(ctx, path[0], path[1], opts...)
 	}
@@ -222,12 +222,18 @@ func pagesWithID[P, T any](f func(context.Context, string, P, ...isent.RequestOp
 // calls maps every operationId to its SDK method.
 func calls(c *isent.Client) map[string]call {
 	return map[string]call{
-		"emails.send":                withInput(c.Emails.Send),
-		"emails.batch":               withInput(c.Emails.Batch),
-		"emails.list":                withInput(c.Emails.List),
-		"emails.get":                 withID(c.Emails.Get),
-		"emails.update":              withIDInput(c.Emails.Update),
-		"emails.cancel":              withID(c.Emails.Cancel),
+		"emails.send":     withInput(c.Emails.Send),
+		"emails.simulate": withInput(c.Emails.Simulate),
+		"emails.batch":    withInput(c.Emails.Batch),
+		"emails.list":     withInput(c.Emails.List),
+		"emails.get":      withID(c.Emails.Get),
+		"emails.update":   withIDInput(c.Emails.Update),
+		"emails.cancel":   withID(c.Emails.Cancel),
+
+		"receivedEmails.list":                 withInput(c.ReceivedEmails.List),
+		"receivedEmails.get":                  withID(c.ReceivedEmails.Get),
+		"receivedEmails.attachments.download": withIDs(c.ReceivedEmails.Attachments.Download),
+
 		"domains.list":               noArgs(c.Domains.List),
 		"domains.create":             withInput(c.Domains.Create),
 		"domains.get":                withID(c.Domains.Get),
@@ -289,6 +295,7 @@ func calls(c *isent.Client) map[string]call {
 func walks(c *isent.Client) map[string]walk {
 	return map[string]walk{
 		"emails.list":              pages(c.Emails.All, func(e isent.Email) string { return e.ID }),
+		"receivedEmails.list":      pages(c.ReceivedEmails.All, func(e isent.ReceivedEmail) string { return e.ID }),
 		"contacts.list":            pages(c.Contacts.All, func(e isent.Contact) string { return e.ID }),
 		"broadcasts.list":          pages(c.Broadcasts.All, func(e isent.Broadcast) string { return e.ID }),
 		"suppressions.list":        pages(c.Suppressions.All, func(e isent.Suppression) string { return e.ID }),
@@ -485,7 +492,8 @@ func runScenario(t *testing.T, base string, sc scenario, ops map[string]specOper
 	}
 
 	var apiErr *isent.Error
-	if want.Error != nil {
+	switch {
+	case want.Error != nil:
 		if !errors.As(err, &apiErr) {
 			t.Fatalf("want an *isent.Error, got %v", err)
 		}
@@ -499,10 +507,13 @@ func runScenario(t *testing.T, base string, sc scenario, ops map[string]specOper
 		if want.Error.StatusCode != nil && apiErr.StatusCode != *want.Error.StatusCode {
 			t.Errorf("status code %d, want %d", apiErr.StatusCode, *want.Error.StatusCode)
 		}
-	} else {
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
+	case err != nil:
+		t.Fatalf("unexpected error: %v", err)
+	case sc.Operation == "receivedEmails.attachments.download":
+		if _, ok := result.([]byte); !ok || len(want.DataKeys) != 0 {
+			t.Fatalf("expected raw attachment bytes without object keys, got %T and %v", result, want.DataKeys)
 		}
+	default:
 		keys := map[string]json.RawMessage{}
 		encoded, _ := json.Marshal(result)
 		if err := json.Unmarshal(encoded, &keys); err != nil {

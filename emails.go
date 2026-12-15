@@ -248,7 +248,7 @@ type ListEmailsParams struct {
 	After string `json:"after,omitempty"`
 }
 
-// EmailsService sends, lists, reschedules and cancels emails.
+// EmailsService sends, simulates, lists, reschedules and cancels emails.
 type EmailsService struct{ client *Client }
 
 // Send sends one email now, or at ScheduledAt. It is idempotent: the SDK sends a UUID v7 Idempotency-Key (set your
@@ -327,4 +327,48 @@ func (s *EmailsService) Update(ctx context.Context, id string, params UpdateEmai
 // POST /emails/{id}/cancel
 func (s *EmailsService) Cancel(ctx context.Context, id string, opts ...RequestOption) (*Email, error) {
 	return call[Email](ctx, s.c(), operation{method: http.MethodPost, path: pathf("/emails/%s/cancel", id)}, opts)
+}
+
+// SimulateEmailParams describes a sandbox email. Supply HTML or Text, or both.
+type SimulateEmailParams struct {
+	From      string            `json:"from"`
+	To        []string          `json:"to"`
+	Subject   string            `json:"subject"`
+	HTML      *string           `json:"html,omitempty"`
+	Text      *string           `json:"text,omitempty"`
+	Variables map[string]string `json:"variables,omitzero"`
+	// Event is EventEmailDelivered, EventEmailBounced, EventEmailComplained or EventEmailReceived.
+	Event WebhookEventType `json:"event"`
+}
+
+// SandboxEmail contains a rendered preview and a simulated webhook event.
+type SandboxEmail struct {
+	ID      string              `json:"id"`
+	Preview SandboxEmailPreview `json:"preview"`
+	Event   SandboxEmailEvent   `json:"event"`
+}
+
+// SandboxEmailPreview contains the rendered sandbox message.
+type SandboxEmailPreview struct {
+	Subject string  `json:"subject"`
+	HTML    *string `json:"html"`
+	Text    *string `json:"text"`
+}
+
+// SandboxEmailEvent describes a simulated webhook event.
+type SandboxEmailEvent struct {
+	Type      WebhookEventType `json:"type"`
+	CreatedAt time.Time        `json:"created_at"`
+	Data      map[string]any   `json:"data"`
+}
+
+// Simulate renders an email and returns an unsigned webhook fixture without sending or storing the message.
+// It requires a test-mode key without a domain restriction. The returned ID is temporary.
+//
+// POST /sandbox/emails
+func (s *EmailsService) Simulate(ctx context.Context, params SimulateEmailParams, opts ...RequestOption) (*SandboxEmail, error) {
+	if params.To == nil {
+		params.To = []string{}
+	}
+	return call[SandboxEmail](ctx, s.c(), operation{method: http.MethodPost, path: "/sandbox/emails", body: params}, opts)
 }
