@@ -124,7 +124,11 @@ func (c *Client) do(ctx context.Context, op operation, out any, rc requestConfig
 	}
 
 	header := http.Header{}
-	header.Set("Accept", "application/json")
+	if _, binary := out.(*[]byte); binary {
+		header.Set("Accept", "application/octet-stream")
+	} else {
+		header.Set("Accept", "application/json")
+	}
 	header.Set("User-Agent", "isent-go/"+Version)
 	for k, v := range c.cfg.headers {
 		header[k] = append([]string(nil), v...)
@@ -366,6 +370,11 @@ func apiError(resp *http.Response, body []byte) *Error {
 
 // decode parses a successful answer into out.
 func decode(res attemptResult, out any) error {
+	// Attachment downloads may contain arbitrary bytes, including whitespace and invalid UTF-8.
+	if data, ok := out.(*[]byte); ok {
+		*data = res.body
+		return nil
+	}
 	if out == nil || len(bytes.TrimSpace(res.body)) == 0 {
 		return nil
 	}

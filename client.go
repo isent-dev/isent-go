@@ -33,8 +33,10 @@ type clientConfig struct {
 // (client.Contacts.Topics). A Client is safe for concurrent use; make one with NewClient and reuse it. The services are
 // values rather than pointers, so a zero-value Client never dereferences nil: each call fails with missing_api_key.
 type Client struct {
-	// Emails sends, lists, reschedules and cancels emails.
+	// Emails sends, simulates, lists, reschedules and cancels emails.
 	Emails EmailsService
+	// ReceivedEmails lists inbound messages and retrieves their contents and attachments.
+	ReceivedEmails ReceivedEmailsService
 	// Domains manages sending domains.
 	Domains DomainsService
 	// APIKeys manages API keys.
@@ -105,6 +107,7 @@ func NewClient(opts ...ClientOption) *Client {
 
 	c := &Client{cfg: &cfg, sleep: sleepContext, jitter: rand.Int64N}
 	c.Emails = EmailsService{c}
+	c.ReceivedEmails = ReceivedEmailsService{client: c, Attachments: ReceivedEmailAttachmentsService{c}}
 	c.Domains = DomainsService{c}
 	c.APIKeys = APIKeysService{c}
 	c.Contacts = ContactsService{client: c, Topics: ContactTopicsService{c}}
@@ -173,6 +176,20 @@ func (s *EmailsService) c() *Client {
 }
 
 func (s *EventsService) c() *Client {
+	if s == nil {
+		return nil
+	}
+	return s.client
+}
+
+func (s *ReceivedEmailsService) c() *Client {
+	if s == nil {
+		return nil
+	}
+	return s.client
+}
+
+func (s *ReceivedEmailAttachmentsService) c() *Client {
 	if s == nil {
 		return nil
 	}

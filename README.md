@@ -59,6 +59,11 @@ template's value. `From` and `ScheduledAt` are left out when empty.
 `Emails.Batch` takes `[]isent.BatchEmailParams`: the same fields without `Attachments` and `ScheduledAt`, which the API
 refuses in a batch. Send emails with attachments or a schedule one by one with `Emails.Send`.
 
+With an unrestricted test-mode key, call `client.Emails.Simulate(ctx, params)` with
+`isent.SimulateEmailParams` to render a preview and return an unsigned webhook fixture. Choose
+`isent.EventEmailDelivered`, `isent.EventEmailBounced`, `isent.EventEmailComplained` or `isent.EventEmailReceived`.
+The simulation sends and stores no email.
+
 ## Configuration
 
 ```go
@@ -88,7 +93,8 @@ nested resources included (`client.Contacts.Topics.List`): it never panics.
 
 ### Resources
 
-`client.Emails`, `Domains`, `APIKeys`, `Contacts` (with `Contacts.Topics`), `Segments` (with `Segments.Contacts`),
+`client.Emails`, `ReceivedEmails` (with `ReceivedEmails.Attachments`), `Domains`, `APIKeys`, `Contacts` (with `Contacts.Topics`),
+`Segments` (with `Segments.Contacts`),
 `Topics`, `Broadcasts`, `Templates`, `Events`, `Webhooks` (with `Webhooks.Deliveries`) and `Suppressions`. Methods
 follow the API reference: `List`, `Create`, `Get`, `Update`, `Delete`, and actions such as `Emails.Cancel`,
 `Domains.Verify`, `Templates.Publish`, `Broadcasts.Send` and `Webhooks.RotateSecret`.
@@ -224,7 +230,7 @@ fmt.Println(len(domains.Data), "domains")
 
 ## Pagination
 
-`List` returns one page. The paginated lists (`Emails`, `Contacts`, `Broadcasts`, `Suppressions`,
+`List` returns one page. The paginated lists (`Emails`, `ReceivedEmails`, `Contacts`, `Broadcasts`, `Suppressions`,
 `Webhooks.Deliveries`) also have `All`, an `iter.Seq2` that fetches the next page (`after` = the last id) while there
 are more:
 
@@ -238,6 +244,32 @@ for contact, err := range client.Contacts.All(ctx, isent.ListContactsParams{Limi
 ```
 
 Breaking out of the loop stops fetching. An error is yielded once, and ends the loop.
+
+## Receiving email
+
+`client.ReceivedEmails.List(ctx, isent.ListReceivedEmailsParams{Recipient: "support@example.com"})` returns
+one page of inbound messages. Use `Query` to search the sender, subject and plain-text body or `DomainID` to
+filter by receiving domain. Retrieve the body and individual files by ID.
+
+```go
+message, err := client.ReceivedEmails.Get(ctx, emailID)
+if err != nil {
+	log.Fatal(err)
+}
+for _, file := range message.Attachments {
+	if !file.Available || file.ID == nil {
+		continue
+	}
+	data, err := client.ReceivedEmails.Attachments.Download(ctx, message.ID, *file.ID)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(len(data), "bytes")
+}
+```
+
+`Download` returns a `[]byte`. Pass `isent.WithResponse(&resp)` for response headers. Treat message HTML,
+filenames and file contents as untrusted input.
 
 ## Attachments
 
